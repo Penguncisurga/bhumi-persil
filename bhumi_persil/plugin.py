@@ -9,7 +9,7 @@ import threading
 import traceback
 import urllib.parse
 
-from qgis.PyQt.QtCore import QUrl, pyqtSignal, qVersion
+from qgis.PyQt.QtCore import QObject, QUrl, pyqtSignal, qVersion
 from qgis.PyQt.QtNetwork import QNetworkRequest
 from qgis.PyQt.QtGui import QIcon, QImage
 from qgis.PyQt.QtWidgets import (QApplication, QDialog, QHBoxLayout, QPlainTextEdit,
@@ -53,6 +53,20 @@ def alpha_fill_percent(data):
         return 100.0 * (len(alpha) - alpha.count(0)) / max(1, len(alpha))
     except Exception:
         return None
+
+
+def is_blank_tile(data):
+    """True bila tile PNG transparan penuh (dipakai agar tile kosong tidak disimpan di cache)."""
+    return alpha_fill_percent(data) == 0
+
+
+SSL_HINT = ("Sertifikat BHUMI tidak bisa diverifikasi, jadi persil tidak tampil. "
+            "Buka https://bhumi.atrbpn.go.id sekali di browser (Edge/Chrome), lalu geser peta.")
+
+
+class _Notifier(QObject):
+    """Meneruskan pesan dari thread server tile ke thread GUI (message bar)."""
+    message = pyqtSignal(str)
 
 
 class DiagnosisDialog(QDialog):
@@ -306,6 +320,8 @@ class BhumiPersilPlugin:
         self.actions = []
         self.service = None
         self._dialog = None
+        self._notifier = _Notifier()
+        self._notifier.message.connect(lambda text: self._say(text, "Warning", 0))
 
     # -- siklus hidup plugin -------------------------------------------------
     def initGui(self):
@@ -351,7 +367,10 @@ class BhumiPersilPlugin:
         if self.service is not None and self.service.running:
             return True
         cache_dir = os.path.join(QgsApplication.qgisSettingsDirPath(), "bhumi_persil_cache")
-        self.service = TileService(cache_dir, preferred_port=DEFAULT_PORT, log=self._log)
+        self.service = TileService(cache_dir, preferred_port=DEFAULT_PORT, log=self._log,
+                                   is_blank=is_blank_tile,
+                                   on_ssl_error=lambda: self._notifier.message.emit(SSL_HINT))
+        threading.Thread(target=self._prune_cache, args=(self.service,), daemon=True).start()
         try:
             port = self.service.start()
         except OSError as exc:
@@ -362,6 +381,11 @@ class BhumiPersilPlugin:
         if port != DEFAULT_PORT:
             self._log("Port %d dipakai program lain, memakai port %d." % (DEFAULT_PORT, port))
         return True
+
+    def _prune_cache(self, service):
+        n = service.prune_cache()
+        if n:
+            self._log("Cache lama dibersihkan: %d tile dihapus." % n)
 
     def layer_uri(self):
         url = urllib.parse.quote(self.service.url_template(), safe=":/")  # { } -> %7B %7D

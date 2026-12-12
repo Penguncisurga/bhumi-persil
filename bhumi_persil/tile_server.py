@@ -99,8 +99,12 @@ class UpstreamError(RuntimeError):
 class TileService:
     def __init__(self, cache_dir, preferred_port=8765, ttl_hours=24.0, log=None,
                  upstream=UPSTREAM_URL, bootstrap=BOOTSTRAP_URL, layer=LAYER,
-                 timeout=45, retries=2, max_parallel=4, http_retries=3, backoff=0.7):
+                 timeout=45, retries=2, max_parallel=4, http_retries=3, backoff=0.7,
+                 is_blank=None, on_ssl_error=None):
         self.cache_dir = cache_dir
+        self.is_blank = is_blank            # fungsi(bytes) -> True bila tile transparan penuh
+        self.on_ssl_error = on_ssl_error    # dipanggil sekali bila sertifikat BHUMI gagal diverifikasi
+        self._ssl_warned = False
         self.preferred_port = int(preferred_port)
         self.ttl = float(ttl_hours) * 3600.0
         self._log = log or (lambda msg: None)
@@ -208,9 +212,20 @@ class TileService:
                 return exc.code, ctype, body
             except Exception as exc:  # jaringan, timeout, SSL
                 if net_try >= self.retries:
+                    self._warn_ssl(exc)
                     raise UpstreamError("Tidak bisa menghubungi BHUMI: %s" % exc)
                 net_try += 1
                 time.sleep(0.3 * net_try)
+
+    def _warn_ssl(self, exc):
+        """Beri tahu pemanggil satu kali bila gagal karena sertifikat BHUMI tidak bisa diverifikasi."""
+        if self._ssl_warned or self.on_ssl_error is None or "CERTIFICATE_VERIFY_FAILED" not in str(exc):
+            return
+        self._ssl_warned = True
+        try:
+            self.on_ssl_error()
+        except Exception as cb_exc:  # callback milik pemanggil tidak boleh mematikan server
+            LOG.debug("callback SSL gagal: %s", cb_exc)
 
     def raw_get(self, url):
         """GET ke BHUMI dengan sesi + pemulihan 403. Mengembalikan (status, content_type, body)."""
@@ -280,6 +295,21 @@ class TileService:
                     pass
         return n
 
+    def prune_cache(self):
+        """Hapus tile cache yang umurnya melewati TTL. Mengembalikan jumlah file yang dihapus."""
+        n = 0
+        limit = time.time() - self.ttl
+        for root, _dirs, files in os.walk(self.cache_dir):
+            for name in files:
+                p = os.path.join(root, name)
+                try:
+                    if os.path.getmtime(p) < limit:
+                        os.remove(p)
+                        n += 1
+                except OSError as exc:
+                    LOG.debug("gagal menghapus cache %s: %s", p, exc)
+        return n
+
     def cache_info(self):
         n = size = 0
         for root, _dirs, files in os.walk(self.cache_dir):
@@ -302,7 +332,9 @@ class TileService:
         self._bump("upstream")
         status, ctype, body = self.raw_get(url)
         if status < 400 and looks_like_image(ctype, body):
-            self._cache_write(z, x, y, body)
+            # tile kosong tidak disimpan: bisa jadi BHUMI sedang tidak mengirim isinya
+            if self.is_blank is None or not self.is_blank(body):
+                self._cache_write(z, x, y, body)
             return body
         preview = body[:300].decode("utf-8", errors="replace").replace("\n", " ")
         msg = "BHUMI z=%d x=%d y=%d gagal: HTTP %s; Content-Type=%s; isi=%r" % (z, x, y, status, ctype, preview)
