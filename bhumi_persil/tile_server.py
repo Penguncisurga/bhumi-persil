@@ -18,6 +18,7 @@ import math
 import os
 import re
 import secrets
+import sys
 import threading
 import time
 import urllib.error
@@ -86,10 +87,23 @@ def looks_like_image(ctype, body):
 LOG = logging.getLogger(__name__)
 _JITTER = secrets.SystemRandom()  # jitter jeda ulang; bukan untuk keamanan
 RETRY_STATUS = (429, 502, 503, 504)
+BLOCK_STATUS = (401, 403)
+BLOCK_LIMIT = 3          # jumlah penolakan berturut-turut sebelum jeda
+BLOCK_COOLDOWN = 90.0    # detik jeda: tidak meminta ke BHUMI agar pemblokiran tidak diperpanjang
+CLIENT_GONE = (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)
 
 
 class UpstreamError(RuntimeError):
     pass
+
+
+class _QuietHTTPServer(ThreadingHTTPServer):
+    """Tidak mencetak traceback bila QGIS membatalkan permintaan (wajar saat peta digeser)."""
+
+    def handle_error(self, request, client_address):
+        if isinstance(sys.exc_info()[1], CLIENT_GONE):
+            return
+        super().handle_error(request, client_address)
 
 
 # ---------------------------------------------------------------------------
@@ -100,11 +114,14 @@ class TileService:
     def __init__(self, cache_dir, preferred_port=8765, ttl_hours=24.0, log=None,
                  upstream=UPSTREAM_URL, bootstrap=BOOTSTRAP_URL, layer=LAYER,
                  timeout=45, retries=2, max_parallel=4, http_retries=3, backoff=0.7,
-                 is_blank=None, on_ssl_error=None):
+                 is_blank=None, on_ssl_error=None, on_blocked=None):
         self.cache_dir = cache_dir
         self.is_blank = is_blank            # fungsi(bytes) -> True bila tile transparan penuh
         self.on_ssl_error = on_ssl_error    # dipanggil sekali bila sertifikat BHUMI gagal diverifikasi
+        self.on_blocked = on_blocked        # dipanggil saat mulai jeda karena BHUMI menolak (401/403)
         self._ssl_warned = False
+        self._blocked = 0
+        self._cooldown_until = 0.0
         self.preferred_port = int(preferred_port)
         self.ttl = float(ttl_hours) * 3600.0
         self._log = log or (lambda msg: None)
@@ -222,13 +239,38 @@ class TileService:
         if self._ssl_warned or self.on_ssl_error is None or "CERTIFICATE_VERIFY_FAILED" not in str(exc):
             return
         self._ssl_warned = True
+        self._notify(self.on_ssl_error)
+
+    def _notify(self, callback):
+        if callback is None:
+            return
         try:
-            self.on_ssl_error()
+            callback()
         except Exception as cb_exc:  # callback milik pemanggil tidak boleh mematikan server
-            LOG.debug("callback SSL gagal: %s", cb_exc)
+            LOG.debug("callback gagal: %s", cb_exc)
+
+    def _track_block(self, status):
+        """Hitung penolakan berturut-turut; setelah BLOCK_LIMIT kali, jeda BLOCK_COOLDOWN detik."""
+        start_cooldown = False
+        with self._lock:
+            if status not in BLOCK_STATUS:
+                self._blocked = 0
+                return
+            self._blocked += 1
+            if self._blocked >= BLOCK_LIMIT:
+                self._blocked = 0
+                self._cooldown_until = time.time() + BLOCK_COOLDOWN
+                start_cooldown = True
+        if start_cooldown:
+            self.log("BHUMI menolak %d kali berturut-turut; jeda %d detik." % (BLOCK_LIMIT, BLOCK_COOLDOWN))
+            self._notify(self.on_blocked)
 
     def raw_get(self, url):
         """GET ke BHUMI dengan sesi + pemulihan 403. Mengembalikan (status, content_type, body)."""
+        with self._lock:
+            wait = self._cooldown_until - time.time()
+        if wait > 0:
+            raise UpstreamError("BHUMI sedang menolak permintaan (401/403); jeda %d detik lagi." % wait)
         with self._sem:
             opener = self._get_opener()
             status, ctype, body = self._http_get(opener, url)
@@ -236,6 +278,7 @@ class TileService:
                 self.log("BHUMI membalas HTTP %s; mencoba sesi baru satu kali." % status)
                 opener = self._refresh_opener()
                 status, ctype, body = self._http_get(opener, url)
+        self._track_block(status)
         with self._lock:
             self.stats["last_status"] = status
         return status, ctype, body
@@ -366,7 +409,7 @@ class TileService:
                     self.send_header("Cache-Control", "max-age=600" if cache else "no-cache")
                     self.end_headers()
                     self.wfile.write(payload)
-                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                except CLIENT_GONE:
                     pass  # QGIS membatalkan permintaan saat peta digeser; normal
 
             def do_GET(self):
@@ -403,7 +446,7 @@ class TileService:
         last_exc = None
         for port in range(self.preferred_port, self.preferred_port + 10):
             try:
-                httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+                httpd = _QuietHTTPServer(("127.0.0.1", port), Handler)
             except OSError as exc:
                 last_exc = exc
                 continue
