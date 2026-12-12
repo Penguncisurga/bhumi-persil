@@ -14,7 +14,7 @@ category=Web
 tags=bhumi,atr,bpn,persil,parcel,cadastre,land,indonesia,xyz,tile
 experimental=True
 icon=icon.svg
-changelog=1.0.6 - Pause requests for 90 seconds after 3 refusals (HTTP 401/403) in a row, with a message bar notice; new parcel layer starts at 70% opacity; no more ConnectionAbortedError tracebacks when QGIS cancels a tile request.
+changelog=1.0.6 - Pause requests for 90 seconds after 3 refusals (HTTP 401/403) in a row, with a message bar notice; new parcel layer starts at 70% opacity; no more ConnectionAbortedError tracebacks when QGIS cancels a tile request. The BHUMI intermediate certificate is bundled so HTTPS verification works on every computer.
     1.0.5 - Fully transparent tiles are no longer cached; old cache files are removed when the plugin starts; a clear message bar hint when the BHUMI certificate cannot be verified.
     1.0.4 - Code cleanup for the QGIS security scan (no silent exception handling, secure random source for retry jitter); no change in behavior.
     1.0.3 - Retry automatically when BHUMI answers HTTP 429/502/503/504; fewer parallel requests; failed tiles are not cached.

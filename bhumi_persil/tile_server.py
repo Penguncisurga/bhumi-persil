@@ -18,6 +18,7 @@ import math
 import os
 import re
 import secrets
+import ssl
 import sys
 import threading
 import time
@@ -91,10 +92,23 @@ BLOCK_STATUS = (401, 403)
 BLOCK_LIMIT = 3          # jumlah penolakan berturut-turut sebelum jeda
 BLOCK_COOLDOWN = 90.0    # detik jeda: tidak meminta ke BHUMI agar pemblokiran tidak diperpanjang
 CLIENT_GONE = (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)
+# Server BHUMI tidak mengirim sertifikat perantaranya; disertakan agar verifikasi SSL tetap berhasil.
+INTERMEDIATE_CA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "certs",
+                               "digicert_global_g2_tls_rsa_sha256_2020_ca1.pem")
 
 
 class UpstreamError(RuntimeError):
     pass
+
+
+def ssl_context():
+    """Konteks SSL bawaan sistem + sertifikat perantara BHUMI. Verifikasi tetap aktif."""
+    ctx = ssl.create_default_context()
+    try:
+        ctx.load_verify_locations(cafile=INTERMEDIATE_CA)
+    except (OSError, ssl.SSLError) as exc:
+        LOG.warning("sertifikat perantara tidak bisa dimuat: %s", exc)
+    return ctx
 
 
 class _QuietHTTPServer(ThreadingHTTPServer):
@@ -122,6 +136,7 @@ class TileService:
         self._ssl_warned = False
         self._blocked = 0
         self._cooldown_until = 0.0
+        self._ssl_ctx = ssl_context()
         self.preferred_port = int(preferred_port)
         self.ttl = float(ttl_hours) * 3600.0
         self._log = log or (lambda msg: None)
@@ -163,7 +178,8 @@ class TileService:
     # -- sesi HTTP ke BHUMI -------------------------------------------------
     def _new_opener(self):
         jar = http.cookiejar.CookieJar()
-        opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+        opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar),
+                                             urllib.request.HTTPSHandler(context=self._ssl_ctx))
         opener.addheaders = [
             ("User-Agent", USER_AGENT),
             ("Accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8"),
