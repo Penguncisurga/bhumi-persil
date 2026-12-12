@@ -1,4 +1,4 @@
-BHUMI Persil - plugin QGIS v1.0.4
+BHUMI Persil - plugin QGIS v1.0.6
 =================================
 
 PASANG
@@ -13,7 +13,8 @@ PAKAI
      Tambah Layer Persil BHUMI.
   2. Zoom ke area yang diinginkan. Persil mulai tampak jelas pada skala
      sekitar 1:136.000 atau lebih besar (mis. zoom ke Palu).
-  3. Transparansi layer diatur lewat Layer Properties > Transparency.
+  3. Layer ditambahkan dengan opasitas 70% agar peta dasar tetap terlihat;
+     ubah lewat Layer Properties > Transparency.
 
 MENU LAIN (Web > BHUMI Persil)
   - Diagnosis BHUMI...   : memeriksa QGIS (versi, proxy, Render, status layer),
@@ -26,7 +27,13 @@ MENU LAIN (Web > BHUMI Persil)
 CATATAN
   - Kalau ada kotak kosong di peta: server BHUMI kadang sibuk (HTTP 502). Sejak v1.0.3
     plugin mengulang otomatis sampai 3 kali dengan jeda. Bila masih kosong, geser/zoom
-    sedikit atau tunggu beberapa menit; tile yang gagal tidak disimpan di cache.
+    sedikit atau tunggu beberapa menit. Tile yang gagal atau kosong tidak disimpan
+    di cache, dan cache yang lebih dari 24 jam dihapus otomatis saat plugin menyala.
+  - Kalau BHUMI menolak 3 kali berturut-turut (HTTP 403, biasanya karena terlalu
+    banyak tile diminta), plugin berhenti meminta selama 90 detik dan memberi tahu.
+  - Sertifikat perantara BHUMI disertakan di folder certs, jadi verifikasi HTTPS
+    tetap berjalan. Kalau tetap muncul pesan sertifikat: buka bhumi.atrbpn.go.id
+    sekali di browser, lalu geser peta.
   - Server tile kecil berjalan di dalam QGIS (127.0.0.1, port 8765; kalau terpakai
     otomatis 8766-8774). Tidak perlu menjalankan program lain.
   - Hasilnya GAMBAR (raster), bukan shapefile. Atribut persil tidak bisa diklik.

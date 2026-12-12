@@ -4,7 +4,7 @@ A QGIS plugin that shows the land parcel (*persil*) layer of **BHUMI ATR/BPN** a
 
 > **Unofficial visual aid.** This plugin is not a product or service of the Indonesian Ministry of Agrarian Affairs and Spatial Planning / National Land Agency (ATR/BPN) and is not affiliated with it. The parcel layer is an image for orientation only. Do not use it as a basis for determining boundaries, land rights, or any legal decision. For official data, use BHUMI or the official ATR/BPN services.
 
-- **Version:** 1.0.3
+- **Version:** 1.0.6
 - **QGIS:** 3.16 or newer (Qt5 and Qt6 builds)
 - **Status:** experimental
 - **Language of the interface:** Indonesian (menu labels are given below with English glosses)
@@ -33,7 +33,7 @@ A tiny tile server runs inside QGIS (on `127.0.0.1` only). QGIS asks that server
 
 1. Click the BHUMI Persil icon on the toolbar, or choose **Web > BHUMI Persil > Tambah Layer Persil BHUMI** (*Add BHUMI parcel layer*).
 2. Zoom to your area of interest. Parcels become clearly visible at about **1:136,000 or larger scales** (for example, zoom in to a city).
-3. Adjust the layer transparency in **Layer Properties > Transparency**, and drag the layer above or below your basemap as needed.
+3. The layer is added at 70% opacity so the basemap stays visible. Adjust it in **Layer Properties > Transparency**, and drag the layer above or below your basemap as needed.
 
 ### Other menu items (Web > BHUMI Persil)
 
@@ -46,8 +46,10 @@ A tiny tile server runs inside QGIS (on `127.0.0.1` only). QGIS asks that server
 
 - A local server listens on `127.0.0.1`, starting at port **8765** and falling back to ports 8766 to 8774 if the port is busy. It is not reachable from other computers.
 - QGIS requests tiles from `http://127.0.0.1:<port>/bhumi/{z}/{x}/{y}.png`. The plugin fixes the port inside saved projects when they are opened again, so project files keep working even if the port changes.
-- Tiles are fetched from the BHUMI map service over HTTPS, with a short-lived browser-like session, and cached on disk for **24 hours** in the QGIS profile folder (`bhumi_persil_cache`).
+- Tiles are fetched from the BHUMI map service over HTTPS, with a short-lived browser-like session, and cached on disk for **24 hours** in the QGIS profile folder (`bhumi_persil_cache`). Fully transparent (empty) tiles are not cached, and cache files older than 24 hours are removed when the plugin starts.
 - If BHUMI answers with a temporary server error (HTTP 429, 502, 503, or 504), the plugin waits and retries up to 3 times. Failed tiles are never cached.
+- If BHUMI refuses 3 requests in a row (HTTP 401/403, usually after too many tiles in a short time), the plugin stops asking for 90 seconds and shows a notice, so the block is not extended.
+- The BHUMI server does not send its intermediate certificate. The plugin ships it (`certs/digicert_global_g2_tls_rsa_sha256_2020_ca1.pem`, valid until 2031) so HTTPS verification works without turning it off.
 - Requests to BHUMI are limited to 4 in parallel to avoid putting extra load on the service.
 
 ## Updates to parcel data
@@ -59,7 +61,9 @@ The plugin shows whatever BHUMI currently serves, so parcel additions or removal
 | Problem | What to try |
 | --- | --- |
 | The layer is empty | Zoom in to about 1:136,000 or larger, make sure the layer is ticked and the **Render** checkbox (bottom right) is on, then run **Diagnosis BHUMI...**. |
-| Blank squares in the map | BHUMI is sometimes busy (HTTP 502). The plugin retries automatically. Pan or zoom a little, or wait a few minutes. |
+| Blank squares in the map | BHUMI is sometimes busy (HTTP 502) or briefly answers with empty tiles. The plugin retries automatically and does not cache empty tiles. Pan or zoom a little, or wait a few minutes. |
+| Notice that BHUMI is refusing requests (HTTP 403) | Too many tiles were requested in a short time. Wait for the 90-second pause (or longer), then pan the map again. Avoid loading very large areas at once. |
+| Notice that the BHUMI certificate cannot be verified | Open https://bhumi.atrbpn.go.id once in a browser, then pan the map. This should only happen if BHUMI changes its certificate. |
 | Nothing loads, network errors in the diagnosis | Check your internet connection and proxy settings (**Settings > Options > Network**). Corporate proxies that require a login may block the connection. |
 | A tile server error mentioning the port | Another program may be using ports 8765 to 8774. Close it, or reload the plugin. |
 | Need to see what happened | Open **View > Panels > Log Messages** and select the **BHUMI Persil** tab. |

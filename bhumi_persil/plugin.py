@@ -22,7 +22,7 @@ except ImportError:  # Qt5
 from qgis.core import (Qgis, QgsApplication, QgsBlockingNetworkRequest, QgsCoordinateReferenceSystem,
                        QgsCoordinateTransform, QgsMessageLog, QgsProject, QgsRasterLayer, QgsSettings)
 
-from .tile_server import (TileService, UpstreamError, looks_like_image, lonlat_to_tile,
+from .tile_server import (BLOCK_COOLDOWN, TileService, UpstreamError, looks_like_image, lonlat_to_tile,
                           upstream_tile_url)
 
 LOG = logging.getLogger(__name__)
@@ -30,6 +30,7 @@ LOG = logging.getLogger(__name__)
 PLUGIN_NAME = "BHUMI Persil"
 LAYER_TITLE = "Persil BHUMI ATR/BPN"
 DEFAULT_PORT = 8765
+DEFAULT_OPACITY = 0.7  # peta dasar tetap terlihat di bawah persil
 PALU = (119.8707, -0.8917)  # lon, lat
 
 
@@ -64,9 +65,13 @@ SSL_HINT = ("Sertifikat BHUMI tidak bisa diverifikasi, jadi persil tidak tampil.
             "Buka https://bhumi.atrbpn.go.id sekali di browser (Edge/Chrome), lalu geser peta.")
 
 
+BLOCK_HINT = ("BHUMI sedang menolak permintaan (HTTP 403), kemungkinan karena terlalu banyak tile diminta. "
+              "Plugin berhenti meminta selama %d detik; setelah itu geser peta lagi." % BLOCK_COOLDOWN)
+
+
 class _Notifier(QObject):
     """Meneruskan pesan dari thread server tile ke thread GUI (message bar)."""
-    message = pyqtSignal(str)
+    message = pyqtSignal(str, int)  # teks, durasi detik (0 = sampai ditutup)
 
 
 class DiagnosisDialog(QDialog):
@@ -321,7 +326,7 @@ class BhumiPersilPlugin:
         self.service = None
         self._dialog = None
         self._notifier = _Notifier()
-        self._notifier.message.connect(lambda text: self._say(text, "Warning", 0))
+        self._notifier.message.connect(lambda text, duration: self._say(text, "Warning", duration))
 
     # -- siklus hidup plugin -------------------------------------------------
     def initGui(self):
@@ -369,7 +374,8 @@ class BhumiPersilPlugin:
         cache_dir = os.path.join(QgsApplication.qgisSettingsDirPath(), "bhumi_persil_cache")
         self.service = TileService(cache_dir, preferred_port=DEFAULT_PORT, log=self._log,
                                    is_blank=is_blank_tile,
-                                   on_ssl_error=lambda: self._notifier.message.emit(SSL_HINT))
+                                   on_ssl_error=lambda: self._notifier.message.emit(SSL_HINT, 0),
+                                   on_blocked=lambda: self._notifier.message.emit(BLOCK_HINT, 15))
         threading.Thread(target=self._prune_cache, args=(self.service,), daemon=True).start()
         try:
             port = self.service.start()
@@ -431,6 +437,7 @@ class BhumiPersilPlugin:
         if not layer.isValid():
             self._say("Layer tidak valid. URI: %s" % self.layer_uri(), "Critical", 0)
             return
+        layer.renderer().setOpacity(DEFAULT_OPACITY)
         QgsProject.instance().addMapLayer(layer)
         scale = self.iface.mapCanvas().scale()
         if scale > 200000:
