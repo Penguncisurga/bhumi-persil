@@ -85,6 +85,25 @@ def looks_like_image(ctype, body):
             or body[:3] == b"\xff\xd8\xff")
 
 
+def build_proxy_url(enabled, proxy_type, host, port, user="", password=""):
+    """Bentuk URL proxy HTTP dari pengaturan QgsSettings QGIS (None bila nonaktif/tidak valid)."""
+    if str(enabled).strip().lower() not in ("true", "1", "yes"):
+        return None
+    if proxy_type and str(proxy_type) not in ("HttpProxy", "HttpCachingProxy"):
+        return None
+    host = (host or "").strip()
+    if not host:
+        return None
+    port_str = str(port or "").strip()
+    netloc = f"{host}:{port_str}" if port_str else host
+    if user:
+        u = urllib.parse.quote(str(user), safe="")
+        p = urllib.parse.quote(str(password or ""), safe="")
+        auth = f"{u}:{p}@" if password else f"{u}@"
+        netloc = auth + netloc
+    return f"http://{netloc}"
+
+
 LOG = logging.getLogger(__name__)
 _JITTER = secrets.SystemRandom()  # jitter jeda ulang; bukan untuk keamanan
 RETRY_STATUS = (429, 502, 503, 504)
@@ -128,11 +147,12 @@ class TileService:
     def __init__(self, cache_dir, preferred_port=8765, ttl_hours=24.0, log=None,
                  upstream=UPSTREAM_URL, bootstrap=BOOTSTRAP_URL, layer=LAYER,
                  timeout=45, retries=2, max_parallel=4, http_retries=3, backoff=0.7,
-                 is_blank=None, on_ssl_error=None, on_blocked=None):
+                 is_blank=None, on_ssl_error=None, on_blocked=None, proxy_url=None):
         self.cache_dir = cache_dir
         self.is_blank = is_blank            # fungsi(bytes) -> True bila tile transparan penuh
         self.on_ssl_error = on_ssl_error    # dipanggil sekali bila sertifikat BHUMI gagal diverifikasi
         self.on_blocked = on_blocked        # dipanggil saat mulai jeda karena BHUMI menolak (401/403)
+        self.proxy_url = proxy_url          # URL proxy HTTP dari pengaturan QGIS (opsional)
         self._ssl_warned = False
         self._blocked = 0
         self._cooldown_until = 0.0
@@ -178,8 +198,13 @@ class TileService:
     # -- sesi HTTP ke BHUMI -------------------------------------------------
     def _new_opener(self):
         jar = http.cookiejar.CookieJar()
-        opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar),
-                                             urllib.request.HTTPSHandler(context=self._ssl_ctx))
+        handlers = [
+            urllib.request.HTTPCookieProcessor(jar),
+            urllib.request.HTTPSHandler(context=self._ssl_ctx),
+        ]
+        if self.proxy_url:
+            handlers.append(urllib.request.ProxyHandler({"http": self.proxy_url, "https": self.proxy_url}))
+        opener = urllib.request.build_opener(*handlers)
         opener.addheaders = [
             ("User-Agent", USER_AGENT),
             ("Accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8"),

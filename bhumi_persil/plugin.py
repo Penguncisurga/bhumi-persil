@@ -22,8 +22,8 @@ except ImportError:  # Qt5
 from qgis.core import (Qgis, QgsApplication, QgsBlockingNetworkRequest, QgsCoordinateReferenceSystem,
                        QgsCoordinateTransform, QgsMessageLog, QgsProject, QgsRasterLayer, QgsSettings)
 
-from .tile_server import (BLOCK_COOLDOWN, TileService, UpstreamError, looks_like_image, lonlat_to_tile,
-                          upstream_tile_url)
+from .tile_server import (BLOCK_COOLDOWN, TileService, UpstreamError, build_proxy_url, looks_like_image,
+                          lonlat_to_tile, upstream_tile_url)
 
 LOG = logging.getLogger(__name__)
 
@@ -368,6 +368,21 @@ class BhumiPersilPlugin:
     def _say(self, text, level="Info", duration=8):
         self.iface.messageBar().pushMessage(PLUGIN_NAME, text, level=_level(level), duration=duration)
 
+    def _qgis_proxy_url(self):
+        try:
+            s = QgsSettings()
+            return build_proxy_url(
+                s.value("proxy/proxyEnabled", False),
+                s.value("proxy/proxyType", ""),
+                s.value("proxy/proxyHost", ""),
+                s.value("proxy/proxyPort", ""),
+                s.value("proxy/proxyUser", ""),
+                s.value("proxy/proxyPassword", ""),
+            )
+        except Exception as exc:
+            LOG.debug("gagal membaca proxy QGIS: %s", exc)
+            return None
+
     def _ensure_service(self, quiet=False):
         if self.service is not None and self.service.running:
             return True
@@ -375,7 +390,8 @@ class BhumiPersilPlugin:
         self.service = TileService(cache_dir, preferred_port=DEFAULT_PORT, log=self._log,
                                    is_blank=is_blank_tile,
                                    on_ssl_error=lambda: self._notifier.message.emit(SSL_HINT, 0),
-                                   on_blocked=lambda: self._notifier.message.emit(BLOCK_HINT, 15))
+                                   on_blocked=lambda: self._notifier.message.emit(BLOCK_HINT, 15),
+                                   proxy_url=self._qgis_proxy_url())
         threading.Thread(target=self._prune_cache, args=(self.service,), daemon=True).start()
         try:
             port = self.service.start()
