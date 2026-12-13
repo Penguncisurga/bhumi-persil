@@ -35,7 +35,7 @@ Diperbarui: 12 Desember 2026
 
 ### Pertimbangkan dulu
 
-- [ ] Legenda warna persil lewat WMS `GetLegendGraphic`; cek dulu apakah server BHUMI mendukung.
+- [x] Legenda warna persil lewat WMS `GetLegendGraphic` (`GET /legend.png` di `tile_server.py` + menu "Legenda warna persil..." di `plugin.py`, terverifikasi HTTP 200 PNG 1.265 byte).
 - [ ] Klik bidang (GetFeatureInfo) atau ekspor ke Shapefile. **Belum disarankan:** data jadi jauh lebih rinci
       lewat jalur tidak resmi, dan plugin asli sengaja dibatasi sebagai alat bantu visual.
 

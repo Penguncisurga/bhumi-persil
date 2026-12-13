@@ -9,10 +9,10 @@ import threading
 import traceback
 import urllib.parse
 
-from qgis.PyQt.QtCore import QObject, QUrl, pyqtSignal, qVersion
+from qgis.PyQt.QtCore import QObject, Qt, QUrl, pyqtSignal, qVersion
 from qgis.PyQt.QtNetwork import QNetworkRequest
-from qgis.PyQt.QtGui import QIcon, QImage
-from qgis.PyQt.QtWidgets import (QApplication, QDialog, QHBoxLayout, QPlainTextEdit,
+from qgis.PyQt.QtGui import QIcon, QImage, QPixmap
+from qgis.PyQt.QtWidgets import (QApplication, QDialog, QHBoxLayout, QLabel, QPlainTextEdit,
                                  QPushButton, QVBoxLayout)
 try:  # Qt6: QAction ada di QtGui
     from qgis.PyQt.QtGui import QAction
@@ -325,6 +325,7 @@ class BhumiPersilPlugin:
         self.actions = []
         self.service = None
         self._dialog = None
+        self._legend_dialog = None
         self._notifier = _Notifier()
         self._notifier.message.connect(lambda text, duration: self._say(text, "Warning", duration))
 
@@ -332,6 +333,7 @@ class BhumiPersilPlugin:
     def initGui(self):
         icon = QIcon(os.path.join(self.plugin_dir, "icon.svg"))
         self._action(icon, "Tambah Layer Persil BHUMI", self.add_layer, toolbar=True)
+        self._action(None, "Legenda warna persil...", self.show_legend)
         self._action(None, "Diagnosis BHUMI...", self.show_diagnosis)
         self._action(None, "Bersihkan cache tile", self.clear_cache)
         self._ensure_service(quiet=True)
@@ -461,6 +463,31 @@ class BhumiPersilPlugin:
                       "perbesar peta (mis. zoom ke Palu).", "Info", 12)
         else:
             self._say("Layer persil BHUMI ditambahkan. Tile diambil dari BHUMI saat peta digeser.", "Info", 6)
+
+    def show_legend(self):
+        if not self._ensure_service():
+            return
+        try:
+            data = self.service.get_legend()
+        except Exception as exc:
+            self._say("Gagal memuat legenda BHUMI: %s" % exc, "Warning", 10)
+            return
+        pix = QPixmap()
+        if not pix.loadFromData(data):
+            self._say("Gambar legenda BHUMI tidak valid.", "Warning", 10)
+            return
+        dlg = QDialog(self.iface.mainWindow())
+        dlg.setWindowTitle("Legenda Warna Persil BHUMI")
+        lay = QVBoxLayout(dlg)
+        lbl = QLabel()
+        lbl.setPixmap(pix)
+        lbl.setAlignment(Qt.AlignmentFlag.AlignCenter if hasattr(Qt, "AlignmentFlag") else Qt.AlignCenter)
+        lay.addWidget(lbl)
+        btn = QPushButton("Tutup")
+        btn.clicked.connect(dlg.close)
+        lay.addWidget(btn)
+        self._legend_dialog = dlg
+        dlg.show()
 
     def show_diagnosis(self):
         if not self._ensure_service(quiet=True):

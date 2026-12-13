@@ -202,3 +202,25 @@ def test_build_proxy_url_and_opener(tmp_path):
         "http": "http://proxy.local:8080",
         "https": "http://proxy.local:8080",
     }
+
+
+def test_legend_url_cache_and_endpoint(tmp_path):
+    url = tile_server.upstream_legend_url()
+    assert "REQUEST=GetLegendGraphic" in url
+    assert "LAYER=bhumi_persil" in url
+
+    svc = tile_server.TileService(cache_dir=str(tmp_path), preferred_port=18775)
+    with mock.patch.object(svc, "raw_get", return_value=(200, "image/png", PNG_DUMMY)) as m_get:
+        assert svc.get_legend() == PNG_DUMMY
+        assert svc.get_legend() == PNG_DUMMY
+    assert m_get.call_count == 1
+
+    port = svc.start()
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(f"http://127.0.0.1:{port}/legend.png", timeout=5) as r:
+            assert r.status == 200
+            assert r.headers.get("Content-Type") == "image/png"
+            assert r.read() == PNG_DUMMY
+    finally:
+        svc.stop()

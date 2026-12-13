@@ -79,6 +79,16 @@ def upstream_tile_url(z, x, y, upstream=UPSTREAM_URL, layer=LAYER):
     return upstream + "?" + q
 
 
+def upstream_legend_url(upstream=UPSTREAM_URL, layer=LAYER):
+    pairs = [
+        ("SERVICE", "WMS"), ("REQUEST", "GetLegendGraphic"), ("VERSION", "1.3.0"),
+        ("FORMAT", "image/png"), ("LAYER", layer),
+    ]
+    q = "&".join("%s=%s" % (urllib.parse.quote(k, safe=""), urllib.parse.quote(v, safe=",:/"))
+                 for k, v in pairs)
+    return upstream + "?" + q
+
+
 def looks_like_image(ctype, body):
     ct = (ctype or "").split(";", 1)[0].strip().lower()
     return (ct.startswith("image/") or body[:8] == b"\x89PNG\r\n\x1a\n"
@@ -173,6 +183,7 @@ class TileService:
         self._opener = None
         self._httpd = None
         self._thread = None
+        self._legend_cache = None
         self.port = None
         self.stats = {"requests": 0, "tiles_served": 0, "upstream": 0, "cache_hits": 0, "errors": 0, "retried": 0,
                       "last_status": None, "last_error": "", "started": None}
@@ -426,6 +437,20 @@ class TileService:
             self.stats["last_error"] = msg
         raise UpstreamError(msg)
 
+    def get_legend(self):
+        """Mengembalikan bytes PNG legenda WMS GetLegendGraphic (di-cache di memori)."""
+        with self._lock:
+            if self._legend_cache is not None:
+                return self._legend_cache
+        url = upstream_legend_url(self.upstream, self.layer)
+        status, ctype, body = self.raw_get(url)
+        if status < 400 and looks_like_image(ctype, body):
+            with self._lock:
+                self._legend_cache = body
+            return body
+        preview = body[:300].decode("utf-8", errors="replace").replace("\n", " ")
+        raise UpstreamError("Legenda BHUMI gagal: HTTP %s; Content-Type=%s; isi=%r" % (status, ctype, preview))
+
     # -- server ------------------------------------------------------------
     def start(self):
         """Menyalakan server di port pilihan (atau 9 port berikutnya). Mengembalikan port."""
@@ -472,6 +497,13 @@ class TileService:
                     except Exception as exc:
                         service._bump("errors")
                         service.log("Tile %d/%d/%d gagal: %s" % (z, x, y, exc))
+                        return self._send(502, "text/plain; charset=utf-8", str(exc))
+                    return self._send(200, "image/png", data, cache=True)
+                if path == "/legend.png":
+                    try:
+                        data = service.get_legend()
+                    except Exception as exc:
+                        service.log("Legenda BHUMI gagal: %s" % exc)
                         return self._send(502, "text/plain; charset=utf-8", str(exc))
                     return self._send(200, "image/png", data, cache=True)
                 if path == "/status":
